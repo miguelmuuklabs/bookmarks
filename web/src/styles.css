@@ -145,6 +145,7 @@ p {
   display: grid;
   gap: 6px;
   align-content: start;
+  min-width: 0;
 }
 
 .field label {
