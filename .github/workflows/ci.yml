@@ -1,0 +1,87 @@
+name: Continuous Integration
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20 with npm cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        id: install
+        run: npm ci
+
+      # TypeScript is locked in package-lock.json (server devDependency, hoisted to the root).
+      # server/tsconfig.json sets noEmit, so this only type-checks. --no forbids downloading tsc.
+      - name: Type-check backend
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx --no -- tsc -p server/tsconfig.json
+
+      - name: Type-check and build frontend
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run build -w web
+
+      - name: Run backend tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run test:server
+
+      - name: Run frontend tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run test:web
+
+  e2e:
+    name: e2e
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20 with npm cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium and system dependencies
+        run: npm run e2e:install -- --with-deps
+
+      # The Playwright config starts its own servers on 3001, 3002 and 5173 and sets
+      # PORT and DB_PATH itself, using a temporary database. CI=true enables forbidOnly.
+      - name: Run end-to-end tests
+        run: npm run test:e2e
+
+      - name: Upload Playwright reports and failure artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results-pr-${{ github.event.pull_request.number }}-run-${{ github.run_attempt }}
+          path: |
+            playwright-report/
+            reports/results/playwright.json
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14
